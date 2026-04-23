@@ -1,5 +1,6 @@
 import base64
 import logging
+import threading
 from typing import List
 from typing import Optional
 from typing import Union
@@ -27,6 +28,7 @@ class Database(ImpExp):
     parameter = {"db": DLDict, "crypt_config": {}}
 
     def __init__(self, crypt_config: Optional[dict] = None, **kwargs):
+        self._local_storage = threading.local()
         ImpExp.__init__(self)
         self.db = DLDict()
 
@@ -43,6 +45,16 @@ class Database(ImpExp):
         session_params = kwargs.get("session_params", {})
         self.node_type = session_params.get("node_type")
         self.node_info_class = session_params.get("node_info_class")
+
+    @property
+    def db(self) -> DLDict:
+        if not hasattr(self._local_storage, "db"):
+            self._local_storage.db = DLDict()
+        return self._local_storage.db
+
+    @db.setter
+    def db(self, value):
+        self._local_storage.db = value
 
     @staticmethod
     def branch_key(*args):
