@@ -1,6 +1,5 @@
 import logging
-from typing import Optional
-from typing import Union
+from typing import Optional, Union
 
 from idpyoidc.exception import ImproperlyConfigured
 from idpyoidc.message import Message
@@ -94,7 +93,9 @@ class TokenEndpointHelper(object):
             if _exp_in:
                 token.expires_at = utc_time_sans_frac() + _exp_in
 
-        _context.session_manager.set(_context.session_manager.unpack_session_key(session_id), grant)
+        _context.session_manager.set(
+            _context.session_manager.unpack_session_key(session_id), grant
+        )
 
         return token
 
@@ -131,10 +132,14 @@ def validate_resource_indicators_policy(request, context, **kwargs):
         )
 
     # Find the common resources between the request and permitted resources
-    common_resources_intersect = list(requested_resources.intersection(permitted_resources))
+    common_resources_intersect = list(
+        requested_resources.intersection(permitted_resources)
+    )
 
     # Further filter common resources based on whether they exist in the context's CDB
-    common_resources = [r for r in common_resources_intersect if r in context.cdb.keys()]
+    common_resources = [
+        r for r in common_resources_intersect if r in context.cdb.keys()
+    ]
 
     if set(common_resources) != set(common_resources_intersect):
         return TokenErrorResponse(
@@ -167,13 +172,19 @@ def validate_resource_indicators_policy(request, context, **kwargs):
 
 def validate_token_exchange_policy(request, context, subject_token, **kwargs):
     if "audience" in request:
-        if request["subject_token_type"] == "urn:ietf:params:oauth:token-type:refresh_token":
+        if (
+            request["subject_token_type"]
+            == "urn:ietf:params:oauth:token-type:refresh_token"
+        ):
             return TokenErrorResponse(
-                error="invalid_target", error_description="Refresh token has single owner"
+                error="invalid_target",
+                error_description="Refresh token has single owner",
             )
         audience = kwargs.get("audience") or []
         if audience and not set(request["audience"]).issubset(set(audience)):
-            return TokenErrorResponse(error="invalid_target", error_description="Unknown audience")
+            return TokenErrorResponse(
+                error="invalid_target", error_description="Unknown audience"
+            )
 
     if "actor_token" in request or "actor_token_type" in request:
         return TokenErrorResponse(
@@ -182,7 +193,8 @@ def validate_token_exchange_policy(request, context, subject_token, **kwargs):
 
     if (
         "requested_token_type" in request
-        and request["requested_token_type"] == "urn:ietf:params:oauth:token-type:refresh_token"
+        and request["requested_token_type"]
+        == "urn:ietf:params:oauth:token-type:refresh_token"
     ):
         if "offline_access" not in subject_token.scope:
             return TokenErrorResponse(
@@ -202,7 +214,10 @@ def validate_token_exchange_policy(request, context, subject_token, **kwargs):
 
     return request
 
-def apply_audience_policies(request, context, client_info, audience, grant, configuration):
+
+def apply_audience_policies(
+    request, context, client_info, audience, grant, configuration
+):
     """
     request (Message): the request being processed
     context (dict): context
@@ -214,15 +229,15 @@ def apply_audience_policies(request, context, client_info, audience, grant, conf
     """
 
     client_id = request["client_id"]
-    audience_policies_config = configuration.get("enable_audience_policies", None) if configuration else None
+    audience_policies_config = (
+        configuration.get("enable_audience_policies", None) if configuration else None
+    )
     if audience_policies_config is None:
         return
 
     audience_policies = configuration.get("audience_policies") or {}
     applied_audience_policies = (
-        audience_policies.get(client_id)
-        or audience_policies.get("")
-        or []
+        audience_policies.get(client_id) or audience_policies.get("") or []
     )
     for audience_policy in applied_audience_policies:
         function = audience_policy["function"]
@@ -232,7 +247,9 @@ def apply_audience_policies(request, context, client_info, audience, grant, conf
             try:
                 fn = importer(function)
             except Exception:
-                raise ImproperlyConfigured(f"Error importing {function} audience function")
+                raise ImproperlyConfigured(
+                    f"Error importing {function} audience function"
+                )
         else:
             fn = function
 

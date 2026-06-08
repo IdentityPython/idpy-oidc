@@ -3,26 +3,27 @@ import logging
 from cryptojwt import BadSyntax
 from cryptojwt.exception import JWKESTException
 
-from idpyoidc.exception import ImproperlyConfigured
-from idpyoidc.exception import MissingRequiredAttribute
-from idpyoidc.exception import MissingRequiredValue
-from idpyoidc.message.oauth2 import TokenExchangeRequest
-from idpyoidc.message.oauth2 import TokenExchangeResponse
+from idpyoidc.exception import (
+    ImproperlyConfigured,
+    MissingRequiredAttribute,
+    MissingRequiredValue,
+)
+from idpyoidc.message.oauth2 import TokenExchangeRequest, TokenExchangeResponse
 from idpyoidc.message.oidc import TokenErrorResponse
 from idpyoidc.server.constant import DEFAULT_REQUESTED_TOKEN_TYPE
-from idpyoidc.server.exception import ToOld
-from idpyoidc.server.exception import UnAuthorizedClientScope
+from idpyoidc.server.exception import ToOld, UnAuthorizedClientScope
 from idpyoidc.server.oauth2.authorization import check_unknown_scopes_policy
 from idpyoidc.server.oauth2.token_helper import apply_audience_policies
-from idpyoidc.server.session.token import TOKEN_TYPES_MAPPING
-from idpyoidc.server.session.token import MintingNotAllowed
+from idpyoidc.server.session.token import TOKEN_TYPES_MAPPING, MintingNotAllowed
 from idpyoidc.server.token.exception import UnknownToken
 from idpyoidc.time_util import utc_time_sans_frac
 from idpyoidc.util import importer
 
-from . import TokenEndpointHelper
-from . import validate_resource_indicators_policy
-from . import validate_token_exchange_policy
+from . import (
+    TokenEndpointHelper,
+    validate_resource_indicators_policy,
+    validate_token_exchange_policy,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -60,7 +61,8 @@ class TokenExchangeHelper(TokenEndpointHelper):
 
         try:
             request.verify(
-                keyjar=self.endpoint.upstream_get("attribute", "keyjar"), opponent_id=client_id
+                keyjar=self.endpoint.upstream_get("attribute", "keyjar"),
+                opponent_id=client_id,
             )
         except (
             MissingRequiredAttribute,
@@ -68,7 +70,9 @@ class TokenExchangeHelper(TokenEndpointHelper):
             MissingRequiredValue,
             JWKESTException,
         ) as err:
-            return self.endpoint.error_cls(error="invalid_request", error_description="%s" % err)
+            return self.endpoint.error_cls(
+                error="invalid_request", error_description="%s" % err
+            )
 
         self._validate_configuration(config)
 
@@ -91,13 +95,15 @@ class TokenExchangeHelper(TokenEndpointHelper):
             return self.error_cls(
                 error="invalid_request", error_description="Subject token inactive"
             )
-        
+
         resp = self._enforce_policy(request, token, config)
         if isinstance(resp, TokenErrorResponse):
             return resp
-          
+
         scopes = resp.get("scope", [])
-        scopes = _context.scopes_handler.filter_scopes(scopes, client_id=resp["client_id"])
+        scopes = _context.scopes_handler.filter_scopes(
+            scopes, client_id=resp["client_id"]
+        )
 
         if not scopes:
             logger.error("All requested scopes have been filtered out.")
@@ -115,7 +121,6 @@ class TokenExchangeHelper(TokenEndpointHelper):
                 error_description="Exchanging this subject token to refresh token forbidden",
             )
 
-      
         return resp
 
     def _enforce_policy(self, request, token, config):
@@ -137,7 +142,8 @@ class TokenExchangeHelper(TokenEndpointHelper):
 
         if (
             "requested_token_type" in request
-            and request["requested_token_type"] not in config["requested_token_types_supported"]
+            and request["requested_token_type"]
+            not in config["requested_token_types_supported"]
         ):
             return TokenErrorResponse(
                 error="invalid_request",
@@ -164,7 +170,9 @@ class TokenExchangeHelper(TokenEndpointHelper):
             try:
                 fn = importer(function)
             except Exception:
-                raise ImproperlyConfigured(f"Error importing {function} policy function")
+                raise ImproperlyConfigured(
+                    f"Error importing {function} policy function"
+                )
         else:
             fn = function
 
@@ -172,7 +180,9 @@ class TokenExchangeHelper(TokenEndpointHelper):
             return fn(request, context=_context, subject_token=token, **kwargs)
         except Exception as e:
             logger.error(f"Error while executing the {fn} policy function: {e}")
-            return self.error_cls(error="server_error", error_description="Internal server error")
+            return self.error_cls(
+                error="server_error", error_description="Internal server error"
+            )
 
     def _enforce_resource_indicators_policy(self, request, config):
         _context = self.endpoint.upstream_get("context")
@@ -185,14 +195,18 @@ class TokenExchangeHelper(TokenEndpointHelper):
             try:
                 fn = importer(function)
             except Exception:
-                raise ImproperlyConfigured(f"Error importing {function} policy function")
+                raise ImproperlyConfigured(
+                    f"Error importing {function} policy function"
+                )
         else:
             fn = function
         try:
             return fn(request, context=_context, **kwargs)
         except Exception as e:
             logger.error(f"Error while executing the {fn} policy function: {e}")
-            return self.error_cls(error="server_error", error_description="Internal server error")
+            return self.error_cls(
+                error="server_error", error_description="Internal server error"
+            )
 
     def token_exchange_response(self, token, issued_token_type):
         response_args = {}
@@ -279,46 +293,56 @@ class TokenExchangeHelper(TokenEndpointHelper):
                     resource_indicators_config = {
                         "policy": {
                             "function": validate_resource_indicators_policy,
-                            "kwargs": {
-                                "resource_servers_per_client": [
-                                    client_id
-                                ]
-                            }
+                            "kwargs": {"resource_servers_per_client": [client_id]},
                         }
                     }
                 else:
-                  # Ensure the structure exists
-                  if "policy" in resource_indicators_config and "kwargs" in resource_indicators_config["policy"]:
-                      resource_indicators_config["policy"]["kwargs"].setdefault("resource_servers_per_client", []).append(client_id)
-                  else:
-                      # If the structure is somehow not complete, initialize it
-                      resource_indicators_config["policy"] = {
-                          "function": validate_resource_indicators_policy,
-                          "kwargs": {
-                              "resource_servers_per_client": [client_id]
-                          }
-                      }
-                  
+                    # Ensure the structure exists
+                    if (
+                        "policy" in resource_indicators_config
+                        and "kwargs" in resource_indicators_config["policy"]
+                    ):
+                        resource_indicators_config["policy"]["kwargs"].setdefault(
+                            "resource_servers_per_client", []
+                        ).append(client_id)
+                    else:
+                        # If the structure is somehow not complete, initialize it
+                        resource_indicators_config["policy"] = {
+                            "function": validate_resource_indicators_policy,
+                            "kwargs": {"resource_servers_per_client": [client_id]},
+                        }
 
         if resource_indicators_config is not None:
             if "policy" not in resource_indicators_config:
                 policy = {"policy": {"function": validate_resource_indicators_policy}}
                 resource_indicators_config.update(policy)
-            request = self._enforce_resource_indicators_policy(request, resource_indicators_config)
+            request = self._enforce_resource_indicators_policy(
+                request, resource_indicators_config
+            )
             if isinstance(request, TokenErrorResponse):
                 return request
-              
+
             resources = request.get("resource", None)
             if resources:
                 _token_args = {"resources": resources}
-          
+
         requested_resources = request.get("resource") or []
         requested_aud = request.get("audience") or []
         resources = list(set(requested_resources + requested_aud))
-        apply_audience_policies(request, _context, _cinfo, request.get("resource", None), grant, self.endpoint.kwargs, **kwargs)
+        apply_audience_policies(
+            request,
+            _context,
+            _cinfo,
+            request.get("resource", None),
+            grant,
+            self.endpoint.kwargs,
+            **kwargs,
+        )
         if "error" in request:
-            return TokenErrorResponse(error=request["error"], error_description=request["error_description"])  
-            
+            return TokenErrorResponse(
+                error=request["error"], error_description=request["error_description"]
+            )
+
         resources = request.get("resource", None)
         if resources:
             _token_args = {"resources": resources}
@@ -370,9 +394,13 @@ class TokenExchangeHelper(TokenEndpointHelper):
                 "Missing 'requested_token_types_supported' from Token Exchange configuration"
             )
         if "policy" not in config:
-            raise ImproperlyConfigured("Missing 'policy' from Token Exchange configuration")
+            raise ImproperlyConfigured(
+                "Missing 'policy' from Token Exchange configuration"
+            )
         if "" not in config["policy"]:
-            raise ImproperlyConfigured("Default Token Exchange policy configuration is not defined")
+            raise ImproperlyConfigured(
+                "Default Token Exchange policy configuration is not defined"
+            )
         if "function" not in config["policy"][""]:
             raise ImproperlyConfigured(
                 "Missing 'function' from default Token Exchange policy configuration"
@@ -381,7 +409,10 @@ class TokenExchangeHelper(TokenEndpointHelper):
         _default_requested_token_type = config.get(
             "default_requested_token_type", DEFAULT_REQUESTED_TOKEN_TYPE
         )
-        if _default_requested_token_type not in config["requested_token_types_supported"]:
+        if (
+            _default_requested_token_type
+            not in config["requested_token_types_supported"]
+        ):
             raise ImproperlyConfigured(
                 f"Unsupported default requested_token_type {_default_requested_token_type}"
             )
@@ -391,7 +422,11 @@ class TokenExchangeHelper(TokenEndpointHelper):
 
         default_requested_token_type = client_info.get("token_exchange", {}).get(
             "default_requested_token_type", None
-        ) or self.config.get("default_requested_token_type", DEFAULT_REQUESTED_TOKEN_TYPE)
+        ) or self.config.get(
+            "default_requested_token_type", DEFAULT_REQUESTED_TOKEN_TYPE
+        )
 
-        requested_token_type = request.get("requested_token_type", default_requested_token_type)
+        requested_token_type = request.get(
+            "requested_token_type", default_requested_token_type
+        )
         return TOKEN_TYPES_MAPPING[requested_token_type]
