@@ -531,9 +531,19 @@ class ExchangeGrant(Grant):
         )
 
         self.users = users or []
-        self.usage_rules = {
-            "access_token": {"supports_minting": ["access_token"], "expires_in": 60}
-        }
+        # Only fall back to a default when the caller supplied no usage_rules
+        # (the constructor arg is threaded from create_exchange_grant). An
+        # ExchangeGrant may only mint access tokens; their lifetime defaults to
+        # DEFAULT_USAGE["access_token"] rather than a hardcoded 60 s. The
+        # TE-issued AT lifetime is additionally bounded by the input subject
+        # token's residual lifetime in the token-exchange helper.
+        if not self.usage_rules:
+            self.usage_rules = {
+                "access_token": {
+                    "supports_minting": ["access_token"],
+                    "expires_in": DEFAULT_USAGE["access_token"]["expires_in"],
+                }
+            }
         self.exchange_request = exchange_request
         self.original_branch_id = original_branch_id
 

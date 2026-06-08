@@ -43,6 +43,7 @@ class TokenEndpointHelper(object):
         scope: Optional[list] = None,
         token_args: Optional[dict] = None,
         token_type: Optional[str] = "",
+        expires_in: Optional[int] = None,
     ) -> SessionToken:
         _context = self.endpoint.upstream_get("context")
         _mngr = _context.session_manager
@@ -52,6 +53,18 @@ class TokenEndpointHelper(object):
         else:
             _token_handler = _mngr.token_handler[token_class]
             _exp_in = _token_handler.lifetime
+
+        # Optional caller-supplied upper bound on the token lifetime. Applied
+        # *before* minting so that both the signed value (e.g. a JWT `exp`,
+        # which the token handler derives from usage_rules) and the session
+        # record agree. We copy usage_rules before mutating so the grant's
+        # shared rules are left untouched.
+        if expires_in is not None:
+            if isinstance(_exp_in, str):
+                _exp_in = int(_exp_in)
+            _exp_in = min(_exp_in, expires_in) if _exp_in else expires_in
+            usage_rules = dict(usage_rules or {})
+            usage_rules["expires_in"] = _exp_in
 
         token_args = token_args or {}
         for meth in _context.token_args_methods:

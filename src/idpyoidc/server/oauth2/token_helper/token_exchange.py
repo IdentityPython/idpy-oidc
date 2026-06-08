@@ -324,17 +324,37 @@ class TokenExchangeHelper(TokenEndpointHelper):
             _token_args = {"resources": resources}
 
         try:
-            new_token = self._mint_token(
-                token_class=_token_class,
-                grant=_session_info["grant"],
-                session_id=sid,
-                client_id=request["client_id"],
-                based_on=token,
-                scope=scopes,
-                token_args=_token_args,
-                token_type=_token_type,
-            )
-            new_token.expires_at = token.expires_at
+            if _token_class == "access_token":
+                # Bound the TE-issued access token by the input subject_token's
+                # remaining lifetime *before* minting, so the JWT, the session
+                # record and the response all advertise the same `exp`. Token
+                # Exchange transforms a token within its lifetime; extending a
+                # lifetime is the Refresh grant's role.
+                _subject_remaining = max(0, token.expires_at - utc_time_sans_frac())
+                new_token = self._mint_token(
+                    token_class=_token_class,
+                    grant=_session_info["grant"],
+                    session_id=sid,
+                    client_id=request["client_id"],
+                    based_on=token,
+                    scope=scopes,
+                    token_args=_token_args,
+                    token_type=_token_type,
+                    expires_in=_subject_remaining,
+                )
+            else:
+                # TE-issued refresh tokens retain their behaviour.
+                new_token = self._mint_token(
+                    token_class=_token_class,
+                    grant=_session_info["grant"],
+                    session_id=sid,
+                    client_id=request["client_id"],
+                    based_on=token,
+                    scope=scopes,
+                    token_args=_token_args,
+                    token_type=_token_type,
+                )
+                new_token.expires_at = token.expires_at
         except MintingNotAllowed:
             logger.error(f"Minting not allowed for {_token_class}")
             return self.error_cls(

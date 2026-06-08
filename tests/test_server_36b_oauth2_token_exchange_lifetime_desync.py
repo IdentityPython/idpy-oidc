@@ -14,12 +14,16 @@ Root cause:
     overridden session record, so they report the input AT's residual while
     the JWT still says 60 s.
 
-The two bug tests assert the CORRECT invariant (one lifetime, reported
-consistently), so they FAIL against the unfixed code. They are marked
-xfail(strict=True): they register as expected-failures today and flip to
-XPASS, which strict turns into a failure prompting marker removal, the
-moment fix lands. A plain sanity test guards against the xfails passing
-for the wrong reason.
+The fix bounds the TE-issued access token by the input subject
+token's residual lifetime *before* minting, so the JWT exp, the session
+record and the response expires_in all agree. The two regression tests
+assert that invariant.
+
+Note: the desync only manifests for *cross-client* exchange, where an
+ExchangeGrant is created (token_exchange.py: caller client_id !=
+subject-token owner). A same-client exchange mints on the original grant
+and never desynced. The tests therefore exchange client_1's token as
+client_2.
 """
 
 import os
@@ -51,15 +55,11 @@ COOKIE_KEYDEFS = [
     {"type": "oct", "kid": "enc", "use": ["enc"]},
 ]
 
-# Lifetimes chosen so the three surfaces are unmistakably distinguishable:
-#   * INPUT_AT_LIFETIME (600 s) — the regular access-token usage rule, i.e.
-#     the residual that token_exchange.py:337 copies onto the TE-AT.
-#   * TE_AT_HARDCODED_LIFETIME (60 s) — ExchangeGrant.usage_rules, baked into
-#     the JWT.
-#   * TOKEN_HANDLER_LIFETIME (3600 s) — deliberately different from both so a
-#     JWT lifetime of 60 can only have come from the ExchangeGrant rule.
+# INPUT_AT_LIFETIME (600 s) is the regular access-token usage rule. Because it
+# is shorter than the ExchangeGrant default and the token-handler lifetime, the
+# fix must bound the TE-AT to ~600 s and report it consistently. Pre-fix, the
+# JWT advertised the hardcoded 60 s while introspection/response advertised 600.
 INPUT_AT_LIFETIME = 600
-TE_AT_HARDCODED_LIFETIME = 60
 TOKEN_HANDLER_LIFETIME = 3600
 
 AUTH_REQ = AuthorizationRequest(
@@ -303,15 +303,11 @@ class TestIssueATokenExchangeATLifetime(object):
 
     # ----- bug demonstrations (assert the correct behaviour) ----------------
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason="Issue A: TE-AT JWT exp (60 s) disagrees with introspection exp "
-        "(input AT residual). Remove this marker once Patch A lands.",
-    )
     def test_te_at_jwt_exp_matches_introspection_exp(self):
         """The same token must report the same expiry in its JWT and in
-        introspection. Today: JWT says ~60 s, introspection says ~600 s."""
+        introspection, and must not outlive the input subject token."""
         input_at = self._input_access_token()
+        input_at_exp = self._introspect(input_at)["exp"]
         resp = self._exchange_for_at(input_at)
         te_at = resp["access_token"]
 
@@ -319,15 +315,11 @@ class TestIssueATokenExchangeATLifetime(object):
         introspect_exp = self._introspect(te_at, "client_2", "hemligt2")["exp"]
 
         assert abs(jwt_exp - introspect_exp) <= 2
+        # The TE-AT may never outlive the input subject token (Issue A bound).
+        assert jwt_exp <= input_at_exp + 2
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason="Issue A: TE response expires_in is derived from the overridden "
-        "session record, not the signed JWT. Remove once Patch A lands.",
-    )
     def test_te_at_response_expires_in_matches_jwt(self):
-        """The advertised expires_in must match the JWT's actual lifetime.
-        Today: response says ~600 s, the JWT expires after ~60 s."""
+        """The advertised expires_in must match the JWT's actual lifetime."""
         input_at = self._input_access_token()
         resp = self._exchange_for_at(input_at)
         te_at = resp["access_token"]
