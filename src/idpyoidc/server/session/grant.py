@@ -596,8 +596,10 @@ class ExchangeGrant(Grant):
 
         if scope is None:
             scope = self.scope
+        payload["scope"] = scope
 
-        payload = {"scope": scope, "aud": self.resources, "jti": uuid1().hex}
+        # Keep the `aud` assembled above from item.resources (falling back
+        # to self.resources).
 
         if extra_payload:
             payload.update(extra_payload)

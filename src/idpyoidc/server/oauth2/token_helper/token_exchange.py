@@ -326,9 +326,6 @@ class TokenExchangeHelper(TokenEndpointHelper):
             if resources:
                 _token_args = {"resources": resources}
 
-        requested_resources = request.get("resource") or []
-        requested_aud = request.get("audience") or []
-        resources = list(set(requested_resources + requested_aud))
         apply_audience_policies(
             request,
             _context,
@@ -343,7 +340,12 @@ class TokenExchangeHelper(TokenEndpointHelper):
                 error=request["error"], error_description=request["error_description"]
             )
 
-        resources = request.get("resource", None)
+        # Fold both the RFC 8707 `resource` and the RFC 8693 `audience`
+        # request parameters into the new token's resources, so the JWT
+        # `aud` reflects the request.
+        requested_resources = request.get("resource") or []
+        requested_aud = request.get("audience") or []
+        resources = list(dict.fromkeys(requested_resources + requested_aud))
         if resources:
             _token_args = {"resources": resources}
 

@@ -14,30 +14,29 @@ Root cause:
     JWT `aud` is always empty on the cross-client path — even when a
     `resource` (which *does* reach `_token_args`) was requested.
 
-Manifestation matrix — JWT `aud` of a TE-issued access token:
+Pre-fix manifestation matrix — JWT `aud` of a TE-issued access token:
 
                   audience-only request    resource request
     same-client   DROPPED (Defect 1)       works
     cross-client  DROPPED (Defects 1 + 2)  DROPPED (Defect 2)
 
-Defect 1 (audience dropped in the TE helper, before minting) affects BOTH
-paths — an audience-only request never reaches `_token_args`. Defect 2 (the
-`grant.py:577` `aud = self.resources` overwrite) is specific to
-ExchangeGrant, i.e. the cross-client path, and additionally discards a
-`resource` that otherwise works same-client.
+Defect 1 (audience dropped in the TE helper, before minting) affected BOTH
+paths — an audience-only request never reached `_token_args`. Defect 2 (the
+`grant.py` `aud = self.resources` overwrite) was specific to ExchangeGrant,
+i.e. the cross-client path, and additionally discarded a `resource` that
+otherwise worked same-client.
 
-The regression tests assert the CORRECT behaviour (the JWT `aud` is
-exactly the requested audience/resource) across that matrix, together with
-the invariants at its edges: a request with neither `audience` nor
-`resource` yields no `aud` (`ExchangeGrant.resources` must not be seeded —
-it would carry pre-filter values); a request with both parameters carries
-their union; and the rest of the JWT payload (`scope`, `jti`, `client_id`)
-is carried alongside `aud`. The cases the defects break — the three
-DROPPED matrix cells, the union case and the payload case — are marked
-xfail(strict): they fail today and flip to XPASS — which strict turns into
-a failure prompting marker removal — once the fix lands. The cases that
-already work (same-client `resource`, no parameters) are plain assertions
-so they never regress. A sanity test guards the harness.
+The fix folds both `audience` and `resource` into the new token's resources
+before minting and stops the ExchangeGrant payload from overwriting `aud`,
+so every cell of the matrix now carries the requested audience/resource in
+the JWT `aud`, and these tests assert that invariant across the matrix,
+together with the invariants at its edges: a request with neither
+`audience` nor `resource` yields no `aud` (`ExchangeGrant.resources` is
+deliberately not seeded — it would carry pre-filter values); a request
+with both parameters carries their union; and the rest of the JWT payload
+(`scope`, `jti`, `client_id`) is unaffected by the removal of the payload
+rebuild. The matrix tests failed before the fix and pass after it. A
+sanity test guards the harness.
 
 Out of scope (Issue C): the *introspection* half of Issue 3 — in the
 deployed proxy, introspection of TE tokens DOES show `aud` via a
@@ -304,59 +303,40 @@ class TestIssueBTokenExchangeAudienceDrop(object):
 
     def test_token_exchange_with_audience_succeeds(self):
         """Not a bug test: the audience-bearing cross-client exchange mints a
-        usable access token. Guards against the xfails failing for the wrong
-        reason (e.g. a rejected request)."""
+        usable access token. Guards against the `aud` assertions failing for
+        the wrong reason (e.g. a rejected request)."""
         input_at = self._input_access_token()
         resp = self._exchange_for_at(input_at, audience=[REQUESTED_AUDIENCE])
         assert "access_token" in resp
         # The returned value is a decodable JWT.
         assert factory(resp["access_token"]).jwt.payload()
 
-    # ----- bug demonstrations (assert the correct behaviour) ----------------
+    # ----- the JWT `aud` must reflect the requested audience/resource -------
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason="Defect 1: the `audience` request parameter is dropped before "
-        "minting (path-independent). Remove this marker once the issue is fixed.",
-    )
     def test_audience_in_jwt_same_client(self):
-        """Defect 1, isolated: an audience-only exchange drops `aud` even on the
-        same-client path (no ExchangeGrant involved)."""
+        """An audience-only exchange must carry the audience in the JWT `aud`,
+        including on the same-client path (Defect 1 was path-independent)."""
         input_at = self._input_access_token()
         resp = self._exchange_same_client(input_at, audience=[REQUESTED_AUDIENCE])
 
         assert self._jwt_aud(resp["access_token"]) == {REQUESTED_AUDIENCE}
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason="Defects 1 + 2: audience dropped before minting, and the JWT "
-        "`aud` overwritten with empty ExchangeGrant.resources. Remove this "
-        "marker once the issue is fixed.",
-    )
     def test_audience_in_jwt_cross_client(self):
-        """A TE-AT minted for a requested `audience` must carry that audience
-        in its JWT `aud` claim. Today the claim is absent."""
+        """A cross-client TE-AT minted for a requested `audience` must carry
+        that audience in its JWT `aud` claim."""
         input_at = self._input_access_token()
         resp = self._exchange_for_at(input_at, audience=[REQUESTED_AUDIENCE])
 
         assert self._jwt_aud(resp["access_token"]) == {REQUESTED_AUDIENCE}
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason="Defect 2: even a `resource` that reaches _token_args is "
-        "discarded by the grant.py:577 `aud = self.resources` overwrite on the "
-        "cross-client path. Remove this marker once the issue is fixed.",
-    )
     def test_resource_in_jwt_cross_client(self):
-        """A TE-AT minted for a requested `resource` must carry it in the JWT
-        `aud` claim. Today the per-token resources are discarded by the
-        ExchangeGrant payload overwrite."""
+        """A cross-client TE-AT minted for a requested `resource` must carry it
+        in the JWT `aud` claim (the ExchangeGrant payload overwrite no longer
+        discards the per-token resources)."""
         input_at = self._input_access_token()
         resp = self._exchange_for_at(input_at, resource=[REQUESTED_RESOURCE])
 
         assert self._jwt_aud(resp["access_token"]) == {REQUESTED_RESOURCE}
-
-    # ----- the one case that already works — guard against regression -------
 
     def test_resource_in_jwt_same_client(self):
         """The same-client `resource` path already carries `aud` correctly
@@ -370,11 +350,11 @@ class TestIssueBTokenExchangeAudienceDrop(object):
 
     def test_no_aud_without_audience_or_resource(self):
         """An exchange requesting neither `audience` nor `resource` must yield
-        a JWT with no `aud` — on both paths. Pins down that
-        `ExchangeGrant.resources` is not seeded in `create_exchange_grant`
-        (the grant is created before the resource/audience policies narrow
-        the request, so grant-level seeding would carry pre-filter values
-        into every token's `aud`)."""
+        a JWT with no `aud` — on both paths. Pins down the decision NOT to
+        seed `ExchangeGrant.resources` in `create_exchange_grant` (the grant
+        is created before the resource/audience policies narrow the request,
+        so grant-level seeding would carry pre-filter values into every
+        token's `aud`)."""
         input_at = self._input_access_token()
 
         resp = self._exchange_for_at(input_at)
@@ -383,16 +363,10 @@ class TestIssueBTokenExchangeAudienceDrop(object):
         resp = self._exchange_same_client(input_at)
         assert self._jwt_aud(resp["access_token"]) == set()
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason="Defects 1 + 2 on the combined request: `audience` is dropped "
-        "before minting and the cross-client payload overwrite discards the "
-        "`resource`. Remove this marker once the issue is fixed.",
-    )
     def test_audience_and_resource_combined_in_jwt(self):
         """A request carrying BOTH `audience` and `resource` must mint a JWT
-        whose `aud` is exactly their union. Today both are dropped on the
-        cross-client path."""
+        whose `aud` is exactly their union — the merge of the two lists is the
+        core of the Defect 1 fix."""
         input_at = self._input_access_token()
         resp = self._exchange_for_at(
             input_at,
@@ -405,16 +379,11 @@ class TestIssueBTokenExchangeAudienceDrop(object):
             REQUESTED_RESOURCE,
         }
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason="The `aud` assertion fails today (Defects 1 + 2). Remove this "
-        "marker once the issue is fixed.",
-    )
     def test_jwt_payload_survives_aud_fix(self):
-        """The cross-client TE-AT must carry `scope`, `jti` and the TE
-        caller's `client_id` alongside the requested `aud`. Today the payload
-        rebuild in `ExchangeGrant.payload_arguments` is what sets those three
-        while dropping `aud` — fixing the `aud` must not lose them."""
+        """The Defect 2 fix removed the payload rebuild in
+        `ExchangeGrant.payload_arguments` that also used to set `scope` and
+        `jti`. The cross-client TE-AT must still carry `scope`, `jti` and the
+        TE caller's `client_id` alongside the fixed `aud`."""
         input_at = self._input_access_token()
         resp = self._exchange_for_at(input_at, audience=[REQUESTED_AUDIENCE])
         payload = factory(resp["access_token"]).jwt.payload()
