@@ -500,8 +500,11 @@ def get_usage_rules(token_type, context, grant, client_id):
 
 class ExchangeGrant(Grant):
     parameter = Grant.parameter.copy()
+    # "original_branch_id" must match the attribute name set in __init__ —
+    # dump() skips parameters with no matching attribute, so a mismatch means
+    # the original-session link is silently never serialised.
     parameter.update(
-        {"exchange_request": TokenExchangeRequest, "original_session_id": ""}
+        {"exchange_request": TokenExchangeRequest, "original_branch_id": ""}
     )
     type = "exchange_grant"
 

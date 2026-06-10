@@ -2,24 +2,23 @@
 `ExchangeGrant` loses its link to the original session on a dump/load
 round-trip.
 
-Root cause: `ExchangeGrant.parameter` declares `"original_session_id"`
+Root cause: `ExchangeGrant.parameter` declared `"original_session_id"`
 but the attribute set by `__init__` is named `original_branch_id`
 (`session/grant.py`). `ImpExp.dump` iterates the declared parameters
-with `getattr(self, attr, None)`, finds no `original_session_id`
-attribute, and silently skips it — the actual `original_branch_id`
-value is never serialised, so it is lost on every round-trip (e.g. the
+with `getattr(self, attr, None)`, found no `original_session_id`
+attribute, and silently skipped it — the actual `original_branch_id`
+value was never serialised, so it was lost on every round-trip (e.g. the
 satosa-oidc-frontend SQL session persistence).
 
-The regression test asserts the CORRECT behaviour — `original_branch_id`
-survives a dump/load round-trip — and is marked xfail(strict): it fails
-today and flips to XPASS — which strict turns into a failure prompting
-marker removal — once the fix (aligning the parameter name with the
-attribute) lands. A plain guard pins `exchange_request`, which is
-declared correctly and already survives, so the failure is provably the
-name mismatch and not the round-trip machinery.
+The fix aligns the parameter name with the attribute. The field had
+never been serialised before, so the rename is backward compatible:
+old dumps simply lack the key (loading them keeps the constructor
+default, as before), and old code ignores the new key. The regression
+test asserts that `original_branch_id` survives a dump/load round-trip;
+it failed before the fix and passes after it. A plain guard pins
+`exchange_request`, which was declared correctly all along, so any
+failure is provably the name mismatch and not the round-trip machinery.
 """
-
-import pytest
 
 from idpyoidc.message.oauth2 import TokenExchangeRequest
 from idpyoidc.server.session.grant import ExchangeGrant
@@ -51,13 +50,6 @@ class TestExchangeGrantRoundTrip(object):
 
         assert loaded.exchange_request["client_id"] == "te_caller"
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason="ExchangeGrant.parameter declares 'original_session_id' but "
-        "the attribute is 'original_branch_id'; dump() skips the missing "
-        "name and the value is never serialised. Remove this marker once "
-        "the issue is fixed.",
-    )
     def test_original_branch_id_survives(self):
         """The link to the original session must survive a dump/load
         round-trip."""
