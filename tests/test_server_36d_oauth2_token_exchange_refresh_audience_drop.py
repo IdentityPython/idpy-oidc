@@ -2,17 +2,17 @@
 Refresh-grant-issued tokens on a Token-Exchange session lose the `aud`
 the exchanged token carried.
 
-Root cause : the refresh helpers mint the new access and refresh tokens
-without `token_args` — `scope` is propagated from the based-on token but
-`resources` never is (`oauth2/token_helper/refresh_token.py:51-59, 73-80`;
-same shape in `oidc/token_helper/refresh_token.py:64, 91`). The suite is
-parametrized over both Token endpoint classes so each helper is exercised
-independently. The refresh-minted token's own `resources` is empty, and
-the `aud` lookup chain — `token.resources` falling back to `grant.resources`
-(`oauth2/introspection.py:56-58`, and the equivalent in the JWT payload
-builders) — comes up empty, because `ExchangeGrant.resources` is deliberately
-empty (per-token resources are the authoritative, post-policy source; see the
-36c suite).
+Root cause: the refresh helpers minted the new access and refresh tokens
+without `token_args` — `scope` was propagated from the based-on token but
+`resources` never was (`oauth2/token_helper/refresh_token.py`; same shape
+in `oidc/token_helper/refresh_token.py`). The suite is parametrized over
+both Token endpoint classes so each helper is exercised independently.
+The refresh-minted token's own `resources` was empty, and the `aud`
+lookup chain — `token.resources` falling back to `grant.resources`
+(`oauth2/introspection.py`, and the equivalent in the JWT payload
+builders) — came up empty, because `ExchangeGrant.resources` is
+deliberately empty (per-token resources are the authoritative,
+post-policy source; see the 36c suite).
 
 Pre-fix manifestation, audience-bearing cross-client TE then Refresh:
 
@@ -21,13 +21,13 @@ Pre-fix manifestation, audience-bearing cross-client TE then Refresh:
     Refresh-issued AT   aud LOST    (JWT + introspection)
     Refresh-issued RT   aud LOST    (introspection)
 
-The regression tests assert the CORRECT behaviour: audience confinement
-survives a refresh — the refresh-issued tokens carry the same `aud` as
-the TE-issued tokens they descend from. The three broken cases are
-marked xfail(strict): they fail today and flip to XPASS — which strict
-turns into a failure prompting marker removal — once the fix lands.
-Plain guards pin the TE-side `aud` (present before the refresh) and the
-refresh itself succeeding.
+The fix carries the based-on token's resources into the refresh-minted
+AT and RT (mirroring how scope is carried), so audience confinement
+survives a refresh. These tests assert that invariant — the
+refresh-issued tokens carry the same `aud` as the TE-issued tokens they
+descend from — for both helpers; they failed before the fix and pass
+after it. Plain guards pin the TE-side `aud` (present before the
+refresh) and the refresh itself succeeding.
 """
 
 import os
@@ -336,12 +336,6 @@ class TestIssueCRefreshLosesAudience(object):
 
     # ----- audience confinement must survive the refresh --------------------
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason="The refresh helper mints without token_args; the new AT's "
-        "resources are empty and the ExchangeGrant's grant-level resources "
-        "are deliberately empty. Remove this marker once the issue is fixed.",
-    )
     def test_refresh_at_jwt_carries_aud(self):
         """The refresh-issued AT must carry the audience in its JWT `aud`."""
         te_rt = self._te_refresh_token(self._input_access_token())
@@ -349,12 +343,6 @@ class TestIssueCRefreshLosesAudience(object):
 
         assert self._jwt_aud(resp["access_token"]) == {REQUESTED_AUDIENCE}
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason="Same loss as the JWT side: introspection reads "
-        "token.resources, falling back to grant.resources — both empty. "
-        "Remove this marker once the issue is fixed.",
-    )
     def test_refresh_at_introspection_carries_aud(self):
         """Introspection of the refresh-issued AT must report the audience."""
         te_rt = self._te_refresh_token(self._input_access_token())
@@ -362,11 +350,6 @@ class TestIssueCRefreshLosesAudience(object):
 
         assert self._introspect(resp["access_token"]).get("aud") == [REQUESTED_AUDIENCE]
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason="The refresh-issued RT is minted without token_args too. "
-        "Remove this marker once the issue is fixed.",
-    )
     def test_refresh_rt_introspection_carries_aud(self):
         """Introspection of the refresh-issued RT must report the audience."""
         te_rt = self._te_refresh_token(self._input_access_token())

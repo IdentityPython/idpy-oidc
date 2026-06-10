@@ -48,6 +48,11 @@ class RefreshTokenHelper(TokenEndpointHelper):
         scope = _grant.find_scope(token)
         if "scope" in req:
             scope = req["scope"]
+        # Carry the based-on token's resources (RFC 8693 audience / RFC 8707
+        # resource) into the minted tokens, like scope. The grant-level
+        # resources of an exchange grant are deliberately empty, so without
+        # this the `aud` is lost on refresh.
+        _token_args = {"resources": token.resources} if token.resources else None
         access_token = self._mint_token(
             token_class="access_token",
             grant=_grant,
@@ -55,6 +60,7 @@ class RefreshTokenHelper(TokenEndpointHelper):
             client_id=_session_info["client_id"],
             based_on=token,
             scope=scope,
+            token_args=_token_args,
             token_type=token_type,
         )
 
@@ -77,6 +83,7 @@ class RefreshTokenHelper(TokenEndpointHelper):
                 client_id=_session_info["client_id"],
                 based_on=token,
                 scope=scope,
+                token_args=_token_args,
             )
             refresh_token.usage_rules = token.usage_rules.copy()
             _resp["refresh_token"] = refresh_token.value
