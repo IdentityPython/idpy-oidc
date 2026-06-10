@@ -1,34 +1,35 @@
 """
-`MintingNotAllowed` is caught by the wrong class — the Token Exchange
+`MintingNotAllowed` is caught by the wrong class. The Token Exchange
 handler is dead code and the refusal leaks the raw exception text with
 the wrong error code.
 
-Two unrelated classes share the name `MintingNotAllowed`:
+Two unrelated classes shared the name `MintingNotAllowed`:
 `idpyoidc.server.session.__init__` defines the one that
 `grant.mint_token` raises (`grant.py`: "Minting of <class> not
-supported", "Token inactive"); `idpyoidc.server.session.token` defines
-a second one that is never raised anywhere. The Token Exchange helper
-imports the `session.token` class, so its `except MintingNotAllowed`
-block, which would return `invalid_grant` with a stable description,
-can never match. The exception escapes to the Token endpoint's generic
-outer handler, which returns `invalid_request` with the raw internal
-exception string as `error_description`.
-
-The same wrong import kills the graceful-degradation handlers in
+supported", "Token inactive"); `idpyoidc.server.session.token` defined
+a second one that was never raised anywhere. The Token Exchange helper
+imported the `session.token` class, so its `except MintingNotAllowed`
+block, which returns `invalid_grant` with a stable description, could
+never match. The exception escaped to the Token endpoint's generic
+outer handler, which returned `invalid_request` with the raw internal
+exception string as `error_description`. The same wrong import killed
+the graceful-degradation handlers in
 `oidc/token_helper/access_token.py` and
 `oidc/backchannel_authentication.py` (their oauth2 twin imports the
-correct class and is live — the marker of an import slip).
+correct class).
 
-The regression tests exercise the empirically-observed surface: a token
+The fix keeps a single canonical class in `idpyoidc.server.session`
+(re-exported from `session.token` for backwards compatibility) and has
+every site import it, reviving all the dead handlers at once.
+
+The regression tests exercise the empirically-observed behaviour: a token
 exchange requesting a refresh token from a subject AT whose usage rules
-don't permit minting one. They assert the CORRECT behaviour — the
-refusal is reported as `invalid_grant` with the handler's stable
-description, and there is exactly one `MintingNotAllowed` class so every
-handler catches what is raised. The broken cases are marked
-xfail(strict): they fail today and flip to XPASS, which strict turns
-into a failure prompting marker removal, once the fix lands. A plain
-guard pins the refusal itself (the exchange must not succeed), so the
-xfails cannot pass for the wrong reason.
+don't permit minting one. They assert that the refusal is reported as
+`invalid_grant` with the handler's stable description, and that there
+is exactly one `MintingNotAllowed` class so every handler catches what
+is raised; they failed before the fix and pass after it. A plain guard
+pins the refusal itself (the exchange must not succeed), so the other
+tests cannot pass for the wrong reason.
 """
 
 import os
@@ -240,13 +241,6 @@ class TestIssueDMintingNotAllowed(object):
 
     # ----- the refusal must come from the TE handler, not the outer catch ---
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason="The TE helper catches the never-raised session.token class, "
-        "so its handler is dead; the exception escapes to the Token "
-        "endpoint's generic handler, which returns invalid_request with the "
-        "raw exception text. Remove this marker once the issue is fixed.",
-    )
     def test_refusal_is_invalid_grant_with_stable_description(self):
         """A grant that does not permit minting the requested token type is
         an invalid_grant case, reported with the TE handler's stable
@@ -257,12 +251,6 @@ class TestIssueDMintingNotAllowed(object):
         assert resp["error"] == "invalid_grant"
         assert resp["error_description"] == "Token Exchange not allowed with that token"
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason="Two distinct classes are named MintingNotAllowed; handlers "
-        "importing the session.token one catch an exception that is never "
-        "raised. Remove this marker once the issue is fixed.",
-    )
     def test_single_minting_not_allowed_class(self):
         """There must be exactly one MintingNotAllowed class, so that every
         handler catches what grant.mint_token raises. This is what revives

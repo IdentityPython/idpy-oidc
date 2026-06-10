@@ -14,7 +14,8 @@ from idpyoidc.server.constant import DEFAULT_REQUESTED_TOKEN_TYPE
 from idpyoidc.server.exception import ToOld, UnAuthorizedClientScope
 from idpyoidc.server.oauth2.authorization import check_unknown_scopes_policy
 from idpyoidc.server.oauth2.token_helper import apply_audience_policies
-from idpyoidc.server.session.token import TOKEN_TYPES_MAPPING, MintingNotAllowed
+from idpyoidc.server.session import MintingNotAllowed
+from idpyoidc.server.session.token import TOKEN_TYPES_MAPPING
 from idpyoidc.server.token.exception import UnknownToken
 from idpyoidc.time_util import utc_time_sans_frac
 from idpyoidc.util import importer

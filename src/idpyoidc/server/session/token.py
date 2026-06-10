@@ -5,9 +5,12 @@ from uuid import uuid1
 from idpyoidc.impexp import ImpExp
 from idpyoidc.time_util import utc_time_sans_frac
 
-
-class MintingNotAllowed(Exception):
-    pass
+# Re-exported for backwards compatibility. There is exactly ONE
+# MintingNotAllowed class, the one in idpyoidc.server.session, which is
+# what grant.mint_token raises. A second class of the same name used to be
+# defined here, making every `except MintingNotAllowed` that imported it
+# from this module dead code.
+from . import MintingNotAllowed  # noqa: F401
 
 
 class Item(ImpExp):

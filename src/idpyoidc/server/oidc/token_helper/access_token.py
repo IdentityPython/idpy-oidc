@@ -13,8 +13,8 @@ from idpyoidc.message.oauth2 import TokenErrorResponse
 from idpyoidc.server.oauth2.token_helper import apply_audience_policies
 from idpyoidc.server.oauth2.token_helper import TokenEndpointHelper
 from idpyoidc.server.oauth2.token_helper import validate_resource_indicators_policy
+from idpyoidc.server.session import MintingNotAllowed
 from idpyoidc.server.session.token import AuthorizationCode
-from idpyoidc.server.session.token import MintingNotAllowed
 from idpyoidc.server.token.exception import UnknownToken
 from idpyoidc.util import sanitize
 
