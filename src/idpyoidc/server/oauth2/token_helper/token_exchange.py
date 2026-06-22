@@ -352,12 +352,21 @@ class TokenExchangeHelper(TokenEndpointHelper):
 
         try:
             if _token_class == "access_token":
-                # Bound the TE-issued access token by the input subject_token's
-                # remaining lifetime *before* minting, so the JWT, the session
-                # record and the response all advertise the same `exp`. Token
-                # Exchange transforms a token within its lifetime; extending a
-                # lifetime is the Refresh grant's role.
-                _subject_remaining = max(0, token.expires_at - utc_time_sans_frac())
+                # Bound the TE-issued AT by the subject token's remaining lifetime
+                # before minting so the JWT exp, session record and response
+                # expires_in all agree. TE transforms a token within its lifetime;
+                # reject a stale session record rather than minting a zero-lifetime
+                # token. Token Exchange is not a mechanism for extending lifetimes —
+                # that is the Refresh grant's role.
+                if token.expires_at:
+                    _subject_remaining = token.expires_at - utc_time_sans_frac()
+                    if _subject_remaining <= 0:
+                        return self.error_cls(
+                            error="invalid_request",
+                            error_description="Subject token inactive",
+                        )
+                else:
+                    _subject_remaining = None  # no expiry on subject token → no upper bound
                 new_token = self._mint_token(
                     token_class=_token_class,
                     grant=_session_info["grant"],

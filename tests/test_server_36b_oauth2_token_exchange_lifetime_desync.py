@@ -33,6 +33,7 @@ from cryptojwt.jws.jws import factory
 from cryptojwt.jwt import utc_time_sans_frac
 from cryptojwt.key_jar import build_keyjar
 
+from idpyoidc.message.oauth2 import TokenErrorResponse
 from idpyoidc.message.oauth2 import TokenExchangeRequest
 from idpyoidc.message.oidc import AccessTokenRequest, AuthorizationRequest
 from idpyoidc.server import Server
@@ -328,3 +329,37 @@ class TestIssueATokenExchangeATLifetime(object):
         jwt_lifetime = te_jwt["exp"] - te_jwt["iat"]
 
         assert abs(resp["expires_in"] - jwt_lifetime) <= 2
+
+    def test_expired_subject_token_session_record_is_rejected(self):
+        """When the session record's expires_at is in the past the exchange must
+        return invalid_request, not mint a zero-lifetime token.
+
+        The JWT exp is left untouched so get_session_info_by_token accepts the
+        token; only the session record's expires_at is wound back."""
+        input_at = self._input_access_token()
+
+        _session_info = self.session_manager.get_session_info_by_token(
+            input_at, grant=True, handler_key="access_token"
+        )
+        token = next(
+            t for t in _session_info["grant"].issued_token if t.value == input_at
+        )
+        token.expires_at = utc_time_sans_frac() - 10
+        self.session_manager.set(
+            self.session_manager.unpack_session_key(_session_info["branch_id"]),
+            _session_info["grant"],
+        )
+
+        te_req = TokenExchangeRequest(
+            grant_type="urn:ietf:params:oauth:grant-type:token-exchange",
+            subject_token=input_at,
+            subject_token_type="urn:ietf:params:oauth:token-type:access_token",
+            client_id="client_2",
+            client_secret="hemligt2",
+        )
+        _req = self.endpoint.parse_request(te_req.to_urlencoded())
+        resp = self.endpoint.process_request(request=_req)
+
+        assert isinstance(resp, TokenErrorResponse)
+        assert resp["error"] == "invalid_request"
+        assert resp["error_description"] == "Subject token inactive"
