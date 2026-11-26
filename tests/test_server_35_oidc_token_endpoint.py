@@ -522,6 +522,95 @@ class TestEndpoint(_TestEndpoint):
 
         assert at.scope == rt.scope == _request["scope"] == _resp["response_args"]["scope"]
 
+    def test_refresh_no_resource_defaults_aud(self):
+        """
+        Config: grant has no resources set, refresh request sends no
+        "resource" parameter.
+        Expected: token issued, aud defaults to the requesting client's
+        own client_id, per RFC 9068 Section 3.
+        """
+        areq = AUTH_REQ.copy()
+        areq["scope"] = ["openid", "offline_access"]
+
+        session_id = self._create_session(areq)
+        grant = self.context.authz(session_id, areq)
+        code = self._mint_code(grant, areq["client_id"])
+
+        _token_request = TOKEN_REQ_DICT.copy()
+        _token_request["code"] = code.value
+        _req = self.token_endpoint.parse_request(_token_request)
+        _resp = self.token_endpoint.process_request(request=_req)
+
+        _request = REFRESH_TOKEN_REQ.copy()
+        _request["refresh_token"] = _resp["response_args"]["refresh_token"]
+
+        _req = self.token_endpoint.parse_request(_request.to_urlencoded())
+        _resp = self.token_endpoint.process_request(request=_req)
+
+        access_token = AuthorizationResponse().from_jwt(
+            _resp["response_args"]["access_token"], self.server.keyjar, sender=""
+        )
+        assert access_token["aud"] == ["client_1"]
+
+    def test_refresh_resource_subset(self):
+        """
+        Config: grant was issued with resources ["https://rs1.example.org",
+        "https://rs2.example.org"], refresh request sends "resource" as a
+        subset of those.
+        Expected: token issued, narrowed to just the requested subset.
+        """
+        areq = AUTH_REQ.copy()
+        areq["scope"] = ["openid", "offline_access"]
+
+        session_id = self._create_session(areq)
+        grant = self.context.authz(session_id, areq)
+        grant.resources = ["https://rs1.example.org", "https://rs2.example.org"]
+        code = self._mint_code(grant, areq["client_id"])
+
+        _token_request = TOKEN_REQ_DICT.copy()
+        _token_request["code"] = code.value
+        _req = self.token_endpoint.parse_request(_token_request)
+        _resp = self.token_endpoint.process_request(request=_req)
+
+        _request = REFRESH_TOKEN_REQ.copy()
+        _request["refresh_token"] = _resp["response_args"]["refresh_token"]
+        _request["resource"] = ["https://rs1.example.org"]
+
+        _req = self.token_endpoint.parse_request(_request.to_urlencoded())
+        _resp = self.token_endpoint.process_request(request=_req)
+
+        access_token = AuthorizationResponse().from_jwt(
+            _resp["response_args"]["access_token"], self.server.keyjar, sender=""
+        )
+        assert access_token["aud"] == ["https://rs1.example.org"]
+
+    def test_refresh_resource_not_granted(self):
+        """
+        Config: grant was issued with resources ["https://rs1.example.org"],
+        refresh request sends "resource" for a resource outside that set.
+        Expected: request rejected with invalid_target.
+        """
+        areq = AUTH_REQ.copy()
+        areq["scope"] = ["openid", "offline_access"]
+
+        session_id = self._create_session(areq)
+        grant = self.context.authz(session_id, areq)
+        grant.resources = ["https://rs1.example.org"]
+        code = self._mint_code(grant, areq["client_id"])
+
+        _token_request = TOKEN_REQ_DICT.copy()
+        _token_request["code"] = code.value
+        _req = self.token_endpoint.parse_request(_token_request)
+        _resp = self.token_endpoint.process_request(request=_req)
+
+        _request = REFRESH_TOKEN_REQ.copy()
+        _request["refresh_token"] = _resp["response_args"]["refresh_token"]
+        _request["resource"] = ["https://rs3.example.org"]
+
+        _req = self.token_endpoint.parse_request(_request.to_urlencoded())
+        assert _req["error"] == "invalid_target"
+        assert _req["error_description"] == "Invalid refresh resource"
+
     def test_refresh_more_scopes(self):
         areq = AUTH_REQ.copy()
         areq["scope"] = ["openid", "offline_access"]

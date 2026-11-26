@@ -16,6 +16,7 @@ from idpyoidc.message import SINGLE_REQUIRED_STRING
 from idpyoidc.message.oauth2 import CCAccessTokenRequest
 from idpyoidc.message.oauth2 import JWTAccessToken
 from idpyoidc.message.oauth2 import ROPCAccessTokenRequest
+from idpyoidc.message.oidc import AuthorizationResponse
 from idpyoidc.message.oidc import AccessTokenRequest
 from idpyoidc.message.oidc import AuthorizationRequest
 from idpyoidc.message.oidc import RefreshAccessTokenRequest
@@ -27,6 +28,7 @@ from idpyoidc.server.client_authn import verify_client
 from idpyoidc.server.configure import ASConfiguration
 from idpyoidc.server.exception import InvalidToken
 from idpyoidc.server.oauth2.authorization import Authorization
+from idpyoidc.server.oauth2.authorization import validate_resource_indicators_policy
 from idpyoidc.server.oauth2.token import Token
 from idpyoidc.server.token import handler
 from idpyoidc.server.user_authn.authn_context import INTERNETPROTOCOLPASSWORD
@@ -129,6 +131,7 @@ def conf():
                         "client_secret_post",
                         "client_secret_jwt",
                         "private_key_jwt",
+                        
                     ]
                 },
             },
@@ -184,6 +187,7 @@ class TestEndpoint(object):
             "response_types": ["code", "token", "code id_token", "id_token"],
             "allowed_scopes": ["openid", "profile", "email", "address", "phone", "offline_access"],
         }
+
         server.keyjar.import_jwks(CLIENT_KEYJAR.export_jwks(), "client_1")
         self.session_manager = context.session_manager
         self.token_endpoint = server.get_endpoint("token")
@@ -606,6 +610,91 @@ class TestEndpoint(object):
 
         assert at.scope == rt.scope == _request["scope"] == _resp["response_args"]["scope"]
 
+    def test_refresh_no_resource_defaults_aud(self):
+        """
+        Config: grant has no resources set, refresh request sends no
+        "resource" parameter.
+        Expected: token issued, aud defaults to the requesting client's
+        own client_id, per RFC 9068 Section 3.
+        """
+        areq = AUTH_REQ.copy()
+        areq["scope"] = ["email"]
+
+        session_id = self._create_session(areq)
+        grant = self.context.authz(session_id, areq)
+        code = self._mint_code(grant, areq["client_id"])
+
+        _token_request = TOKEN_REQ_DICT.copy()
+        _token_request["code"] = code.value
+        _req = self.token_endpoint.parse_request(_token_request)
+        _resp = self.token_endpoint.process_request(request=_req, issue_refresh=True)
+
+        _request = REFRESH_TOKEN_REQ.copy()
+        _request["refresh_token"] = _resp["response_args"]["refresh_token"]
+
+        _req = self.token_endpoint.parse_request(_request.to_json())
+        _resp = self.token_endpoint.process_request(request=_req, issue_refresh=True)
+
+        access_token = factory(_resp["response_args"]["access_token"])
+        assert access_token.jwt.payload()["aud"] == ["client_1"]
+
+    def test_refresh_resource_subset(self):
+        """
+        Config: grant was issued with resources ["https://rs1.example.org",
+        "https://rs2.example.org"], refresh request sends "resource" as a
+        subset of those.
+        Expected: token issued, narrowed to just the requested subset.
+        """
+        areq = AUTH_REQ.copy()
+        areq["scope"] = ["email"]
+
+        session_id = self._create_session(areq)
+        grant = self.context.authz(session_id, areq)
+        grant.resources = ["https://rs1.example.org", "https://rs2.example.org"]
+        code = self._mint_code(grant, areq["client_id"])
+
+        _token_request = TOKEN_REQ_DICT.copy()
+        _token_request["code"] = code.value
+        _req = self.token_endpoint.parse_request(_token_request)
+        _resp = self.token_endpoint.process_request(request=_req, issue_refresh=True)
+
+        _request = REFRESH_TOKEN_REQ.copy()
+        _request["refresh_token"] = _resp["response_args"]["refresh_token"]
+        _request["resource"] = ["https://rs1.example.org"]
+
+        _req = self.token_endpoint.parse_request(_request.to_json())
+        _resp = self.token_endpoint.process_request(request=_req, issue_refresh=True)
+
+        access_token = factory(_resp["response_args"]["access_token"])
+        assert access_token.jwt.payload()["aud"] == ["https://rs1.example.org"]
+
+    def test_refresh_resource_not_granted(self):
+        """
+        Config: grant was issued with resources ["https://rs1.example.org"],
+        refresh request sends "resource" for a resource outside that set.
+        Expected: request rejected with invalid_target.
+        """
+        areq = AUTH_REQ.copy()
+        areq["scope"] = ["email"]
+
+        session_id = self._create_session(areq)
+        grant = self.context.authz(session_id, areq)
+        grant.resources = ["https://rs1.example.org"]
+        code = self._mint_code(grant, areq["client_id"])
+
+        _token_request = TOKEN_REQ_DICT.copy()
+        _token_request["code"] = code.value
+        _req = self.token_endpoint.parse_request(_token_request)
+        _resp = self.token_endpoint.process_request(request=_req, issue_refresh=True)
+
+        _request = REFRESH_TOKEN_REQ.copy()
+        _request["refresh_token"] = _resp["response_args"]["refresh_token"]
+        _request["resource"] = ["https://rs3.example.org"]
+
+        _req = self.token_endpoint.parse_request(_request.to_json())
+        assert _req["error"] == "invalid_target"
+        assert _req["error_description"] == "Invalid refresh resource"
+
     def test_refresh_more_scopes(self):
         areq = AUTH_REQ.copy()
         areq["scope"] = ["email"]
@@ -932,12 +1021,29 @@ class TestClientCredentialsFlow(object):
             "allowed_scopes": ["openid", "profile", "email", "address", "phone", "offline_access"],
             "grant_types_supported": ["client_credentials", "password"],
         }
+        context.cdb["client_2"] = {
+            "client_secret": "hemligt",
+            "redirect_uris": [("https://example.com/cb", None)],
+            "client_salt": "salted",
+            "endpoint_auth_method": "client_secret_post",
+            "response_types": ["code", "token", "code id_token", "id_token"],
+            "allowed_scopes": ["openid", "profile", "email", "address", "phone", "offline_access"],
+            "grant_types_supported": ["client_credentials", "password"],
+        }
+        server.keyjar.import_jwks(CLIENT_KEYJAR.export_jwks(), "client_1")
         self.session_manager = context.session_manager
         self.token_endpoint = server.get_endpoint("token")
         self.user_id = "diana"
         self.context = context
+        self.keyjar = server.keyjar
 
     def test_client_credentials(self):
+        """
+        Config: enable_resource_indicators unset (disabled), no per-client
+        resource_indicators configuration, no "resource" parameter sent.
+        Expected: token issued, aud defaults to the requesting client's
+        own client_id.
+        """
         request = CCAccessTokenRequest(
             client_id="client_1",
             client_secret="hemligt",
@@ -953,7 +1059,276 @@ class TestClientCredentialsFlow(object):
             "scope",
             "expires_in",
         }
+        access_token = AuthorizationResponse().from_jwt(
+            response["response_args"]["access_token"], self.keyjar, sender=""
+        )
+        assert access_token["aud"] == ["client_1"]
 
+    @pytest.mark.parametrize("resource", ["client_2", ["client_2", "client_3"]])
+    def test_client_credentials_resource_indicator_disabled(self, resource):
+        """
+        Config: enable_resource_indicators unset (disabled), no per-client
+        resource_indicators configuration, client sends a "resource"
+        parameter (one or several values) anyway.
+        Expected: token issued, the "resource" parameter is ignored
+        entirely (never validated, never echoed into aud), aud defaults
+        to the requesting client's own client_id.
+        """
+        request = CCAccessTokenRequest(
+            client_id="client_1",
+            client_secret="hemligt",
+            grant_type="client_credentials",
+            scope="whatever",
+            resource=resource
+        )
+        request = self.token_endpoint.parse_request(request)
+        response = self.token_endpoint.process_request(request)
+        assert set(response.keys()) == {"response_args", "cookie", "http_headers"}
+        assert set(response["response_args"].keys()) == {
+            "access_token",
+            "token_type",
+            "scope",
+            "expires_in",
+        }
+        access_token = AuthorizationResponse().from_jwt(
+            response["response_args"]["access_token"], self.keyjar, sender=""
+        )
+        assert access_token["aud"] == ["client_1"]
+
+    def test_client_credentials_resource_indicator_enabled_no_resource_param(self):
+        """
+        Config: enable_resource_indicators=True, no per-client
+        resource_indicators configuration, no "resource" parameter sent.
+        Expected: token issued, aud defaults to the requesting client's
+        own client_id.
+        """
+        self.token_endpoint.kwargs["enable_resource_indicators"] = True
+        request = CCAccessTokenRequest(
+            client_id="client_1",
+            client_secret="hemligt",
+            grant_type="client_credentials",
+            scope="whatever",
+        )
+        request = self.token_endpoint.parse_request(request)
+        response = self.token_endpoint.process_request(request)
+        assert set(response.keys()) == {"response_args", "cookie", "http_headers"}
+        access_token = AuthorizationResponse().from_jwt(
+            response["response_args"]["access_token"], self.keyjar, sender=""
+        )
+        assert access_token["aud"] == ["client_1"]
+
+    def test_client_credentials_resource_indicator_enabled(self):
+        """
+        Config: enable_resource_indicators=True, no per-client
+        resource_indicators configuration, client requests a resource
+        other than itself ("client_2").
+        Expected: token issued successfully (this test only checks the
+        response shape, not aud).
+        """
+        self.token_endpoint.kwargs["enable_resource_indicators"] = True
+        request = CCAccessTokenRequest(
+            client_id="client_1",
+            client_secret="hemligt",
+            grant_type="client_credentials",
+            scope="whatever",
+            resource="client_2"
+        )
+        request = self.token_endpoint.parse_request(request)
+        response = self.token_endpoint.process_request(request)
+        assert set(response.keys()) == {"response_args", "cookie", "http_headers"}
+        assert set(response["response_args"].keys()) == {
+            "access_token",
+            "token_type",
+            "scope",
+            "expires_in",
+        }
+
+    @pytest.mark.parametrize(
+        "resource",
+        ["client_2", ["client_2", "client_3"], ["client_2", "client_3", "client_4"]],
+    )
+    def test_client_credentials_resource_indicator_enabled_client_conf(self, resource):
+        """
+        Config: enable_resource_indicators=True, per-client
+        resource_indicators configured to permit client_2, client_3 and
+        client_4; client requests one or more of those (never itself).
+        Expected: token issued, aud contains exactly the requested,
+        permitted resources, and never the requesting client's own
+        client_id (it wasn't requested).
+        """
+        self.token_endpoint.kwargs["enable_resource_indicators"] = True
+        self.context.cdb["client_1"]["resource_indicators"] = {
+            "policy": {
+                "function": validate_resource_indicators_policy,
+                "kwargs": {"resource_servers_per_client": ["client_2", "client_3", "client_4"]},
+            },
+        }
+        for extra in ("client_3", "client_4"):
+            self.context.cdb.setdefault(extra, {
+                "client_secret": "hemligt",
+                "redirect_uris": [("https://example.com/cb", None)],
+                "client_salt": "salted",
+                "endpoint_auth_method": "client_secret_post",
+                "response_types": ["code", "token", "code id_token", "id_token"],
+                "allowed_scopes": ["openid", "profile", "email", "address", "phone", "offline_access"],
+                "grant_types_supported": ["client_credentials", "password"],
+            })
+        request = CCAccessTokenRequest(
+            client_id="client_1",
+            client_secret="hemligt",
+            grant_type="client_credentials",
+            scope="whatever",
+            resource=resource,
+        )
+        requested = resource if isinstance(resource, list) else [resource]
+        request = self.token_endpoint.parse_request(request)
+        response = self.token_endpoint.process_request(request)
+
+        assert set(response.keys()) == {"response_args", "cookie", "http_headers"}
+        assert set(response["response_args"].keys()) == {
+            "access_token",
+            "token_type",
+            "scope",
+            "expires_in",
+        }
+
+        # Access Token
+        access_token = AuthorizationResponse().from_jwt(
+            response["response_args"]["access_token"], self.keyjar, sender=""
+        )
+
+        assert "aud" in access_token
+        assert set(access_token["aud"]) == set(requested)
+        assert "client_1" not in access_token["aud"]
+
+    def test_client_credentials_resource_indicator_enabled_no_client_conf_itself(self):
+        """
+        Config: enable_resource_indicators=True, no per-client
+        resource_indicators configuration at all, client requests only
+        itself as the resource.
+        Expected: token issued, aud is the requesting client's own
+        client_id - a client may always request itself, even with no
+        explicit configuration permitting it.
+        """
+        self.token_endpoint.kwargs["enable_resource_indicators"] = True
+        request = CCAccessTokenRequest(
+            client_id="client_1",
+            client_secret="hemligt",
+            grant_type="client_credentials",
+            scope="whatever",
+            resource=["client_1"],
+        )
+        request = self.token_endpoint.parse_request(request)
+        response = self.token_endpoint.process_request(request)
+        access_token = AuthorizationResponse().from_jwt(
+            response["response_args"]["access_token"], self.keyjar, sender=""
+        )
+        assert access_token["aud"] == ["client_1"]
+
+    def test_client_credentials_resource_indicator_enabled_no_client_conf_itself_and_unknown(self):
+        """
+        Config: enable_resource_indicators=True, no per-client
+        resource_indicators configuration at all, client requests itself
+        plus another resource ("client_3") that has no configuration
+        permitting it.
+        Expected: request rejected with invalid_target - requesting
+        itself doesn't grant permission for anything else unconfigured.
+        """
+        self.token_endpoint.kwargs["enable_resource_indicators"] = True
+        request = CCAccessTokenRequest(
+            client_id="client_1",
+            client_secret="hemligt",
+            grant_type="client_credentials",
+            scope="whatever",
+            resource=["client_1", "client_3"],
+        )
+        client_id = request["client_id"]
+        request = self.token_endpoint.parse_request(request)
+        response = self.token_endpoint.process_request(request)
+        assert response["error"] == "invalid_target"
+        assert response["error_description"] == f"One or more invalid resources requested by client {client_id}"
+
+    @pytest.mark.parametrize(
+        "resource",
+        [
+            "client_4",
+            ["client_3", "client_4"],
+            ["client_2", "client_3"],
+        ],
+    )
+    def test_client_credentials_resource_indicator_enabled_client_conf_unknown_resource(self, resource):
+        """
+        Config: enable_resource_indicators=True, per-client
+        resource_indicators configured to permit only client_2; client
+        requests one or more resources outside that permitted set
+        (including a mix of one permitted and one not).
+        Expected: request rejected with invalid_target - any resource
+        outside the permitted set fails the whole request, even if
+        other requested resources were valid.
+        """
+        self.token_endpoint.kwargs["enable_resource_indicators"] = True
+        self.context.cdb["client_1"]["resource_indicators"] = {
+            "policy": {
+                "function": validate_resource_indicators_policy,
+                "kwargs": {"resource_servers_per_client": ["client_2"]},
+            },
+        }
+
+        request = CCAccessTokenRequest(
+            client_id="client_1",
+            client_secret="hemligt",
+            grant_type="client_credentials",
+            scope="whatever",
+            resource=resource
+        )
+        client_id = request["client_id"]
+        request = self.token_endpoint.parse_request(request)
+        response = self.token_endpoint.process_request(request)
+
+        assert response["error"] == "invalid_target"
+        assert response["error_description"] == f"One or more invalid resources requested by client {client_id}"
+
+    @pytest.mark.parametrize("resource", ["client_1", ["client_1", "client_3"]])
+    def test_client_credentials_resource_indicator_enabled_client_conf_itself_resource(self, resource):
+        """
+        Config: enable_resource_indicators=True, per-client
+        resource_indicators configured to permit only client_2 (the
+        requesting client's own id, client_1, is not listed); client
+        requests itself alone, or itself plus another unconfigured
+        resource ("client_3").
+        Expected: requesting itself alone succeeds, aud contains the
+        client's own client_id - self-requests are always permitted
+        regardless of configuration. Requesting itself together with an
+        unconfigured resource is rejected with invalid_target.
+        """
+        self.token_endpoint.kwargs["enable_resource_indicators"] = True
+        self.context.cdb["client_1"]["resource_indicators"] = {
+            "policy": {
+                "function": validate_resource_indicators_policy,
+                "kwargs": {"resource_servers_per_client": ["client_2"]},
+            },
+        }
+       
+        request = CCAccessTokenRequest(
+            client_id="client_1",
+            client_secret="hemligt",
+            grant_type="client_credentials",
+            scope="whatever",
+            resource=resource
+        )
+        client_id = request["client_id"]
+        request = self.token_endpoint.parse_request(request)
+        response = self.token_endpoint.process_request(request)
+        if resource == "client_1":
+            # Access Token
+            access_token = AuthorizationResponse().from_jwt(
+                response["response_args"]["access_token"], self.keyjar, sender=""
+            )
+            assert "aud" in access_token
+            assert "client_1" in access_token["aud"]
+        else:
+            assert response["error"] == "invalid_target"
+            assert response["error_description"] == f"One or more invalid resources requested by client {client_id}"
 
 class TestResourceOwnerPasswordCredentialsFlow(object):
     @pytest.fixture(autouse=True)

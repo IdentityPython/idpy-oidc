@@ -48,6 +48,23 @@ class RefreshTokenHelper(TokenEndpointHelper):
         scope = _grant.find_scope(token)
         if "scope" in req:
             scope = req["scope"]
+
+        resources = req.get("resource", None)
+        if isinstance(resources, str):
+            resources = [resources]
+        if resources:
+            # Already validated as a subset of _grant.resources in
+            # post_parse_request - narrow the reissued token to just this.
+            token_args = {"resources": resources}
+        elif _grant.resources:
+            # Not narrowed - carry the grant's resources forward explicitly,
+            # rather than relying on the minting fallback to do it implicitly.
+            token_args = {"resources": _grant.resources}
+        else:
+            # Nothing to carry forward - RFC 9068 Section 3 MUST: default to
+            # the client's own id rather than omitting aud.
+            token_args = {"resources": [_session_info["client_id"]]}
+
         access_token = self._mint_token(
             token_class="access_token",
             grant=_grant,
@@ -56,6 +73,7 @@ class RefreshTokenHelper(TokenEndpointHelper):
             based_on=token,
             scope=scope,
             token_type=token_type,
+            token_args=token_args,
         )
 
         _resp = {
@@ -77,6 +95,7 @@ class RefreshTokenHelper(TokenEndpointHelper):
                 client_id=_session_info["client_id"],
                 based_on=token,
                 scope=scope,
+                token_args=token_args,
             )
             refresh_token.usage_rules = token.usage_rules.copy()
             _resp["refresh_token"] = refresh_token.value
@@ -142,6 +161,16 @@ class RefreshTokenHelper(TokenEndpointHelper):
                 return self.error_cls(
                     error="invalid_request",
                     error_description="Invalid refresh scopes",
+                )
+
+        if "resource" in request:
+            req_resources = request["resource"]
+            if isinstance(req_resources, str):
+                req_resources = [req_resources]
+            if not set(req_resources).issubset(set(grant.resources or [])):
+                return self.error_cls(
+                    error="invalid_target",
+                    error_description="Invalid refresh resource",
                 )
 
         return request
