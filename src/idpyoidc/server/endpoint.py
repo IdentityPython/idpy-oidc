@@ -407,7 +407,10 @@ class Endpoint(Node):
             content_type = kwargs.get("content_type")
             if content_type is None:
                 if self.response_placement == "body":
-                    if self.response_format == "json":
+                    if error or self.response_format == "json":
+                        # An error response is always plain JSON, never
+                        # JWT-packed, regardless of the endpoint's normal
+                        # response format.
                         content_type = "application/json; charset=utf-8"
                         if isinstance(_response, Message):
                             resp = _response.to_json()
@@ -438,7 +441,7 @@ class Endpoint(Node):
                         resp = _response.request(kwargs["return_uri"])
                 else:
                     raise ValueError(
-                        "Don't know where that is: '{}".format(self.response_placement)
+                        f"Unknown response placement value: {self.response_placement}"
                     )
 
         if content_type:
