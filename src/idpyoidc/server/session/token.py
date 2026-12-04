@@ -46,7 +46,11 @@ class Item(ImpExp):
         self.usage_rules = usage_rules or {}
 
     def set_expires_at(self, expires_in):
-        self.expires_at = utc_time_sans_frac() + expires_in
+        # Anchor to issued_at rather than re-reading the clock, so a caller
+        # that sets a custom lifetime shortly after construction doesn't
+        # make the token's lifetime drift by a second when the two clock
+        # reads straddle a second boundary.
+        self.expires_at = self.issued_at + expires_in
 
     def max_usage_reached(self):
         if "max_usage" in self.usage_rules:

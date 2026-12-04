@@ -414,7 +414,7 @@ class Authorization(Endpoint):
         if isinstance(_exp_in, str):
             _exp_in = int(_exp_in)
         if _exp_in:
-            token.expires_at = utc_time_sans_frac() + _exp_in
+            token.set_expires_at(_exp_in)
 
         _mngr = self.upstream_get("context").session_manager
         _mngr.set(_mngr.unpack_session_key(session_id), grant)

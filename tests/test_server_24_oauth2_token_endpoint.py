@@ -812,6 +812,30 @@ class TestEndpoint(object):
         assert "aud" in _jws.jwt.payload()
         assert _jws.jwt.payload()["aud"] == ['https://foobar.example.org']
 
+    def test_mint_token_lifetime_uses_issue_time(self, monkeypatch):
+        # The clock advances between reads. The access token must still get
+        # exactly the requested lifetime.
+        session_id = self._create_session(AUTH_REQ)
+        grant = self.session_manager[session_id]
+        ticks = iter(range(1000, 2000))
+
+        def clock():
+            return next(ticks)
+
+        monkeypatch.setattr("idpyoidc.server.session.token.utc_time_sans_frac", clock)
+        monkeypatch.setattr(
+            "idpyoidc.server.oauth2.token_helper.utc_time_sans_frac", clock, raising=False
+        )
+        helper = self.token_endpoint.grant_type_helper["authorization_code"]
+        token = helper._mint_token(
+            token_class="access_token",
+            grant=grant,
+            session_id=session_id,
+            client_id=AUTH_REQ["client_id"],
+            expires_in=100,
+        )
+        assert token.expires_at - token.issued_at == 100
+
 
 DEFAULT_TOKEN_HANDLER_ARGS = {
     "jwks_file": "private/token_jwks.json",

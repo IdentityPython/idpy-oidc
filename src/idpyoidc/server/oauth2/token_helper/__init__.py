@@ -7,7 +7,6 @@ from idpyoidc.message.oidc import TokenErrorResponse
 from idpyoidc.server.constant import DEFAULT_TOKEN_LIFETIME
 from idpyoidc.server.session.grant import Grant
 from idpyoidc.server.session.token import SessionToken
-from idpyoidc.time_util import utc_time_sans_frac
 from idpyoidc.util import importer
 
 logger = logging.getLogger(__name__)
@@ -91,7 +90,7 @@ class TokenEndpointHelper(object):
                 _exp_in = int(_exp_in)
 
             if _exp_in:
-                token.expires_at = utc_time_sans_frac() + _exp_in
+                token.set_expires_at(_exp_in)
 
         _context.session_manager.set(
             _context.session_manager.unpack_session_key(session_id), grant
