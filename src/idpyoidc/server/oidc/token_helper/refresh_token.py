@@ -10,7 +10,8 @@ from cryptojwt.jwt import utc_time_sans_frac
 from ...exception import InvalidBranchID
 from idpyoidc.exception import MissingRequiredAttribute
 from idpyoidc.message import Message
-from idpyoidc.message.oidc import RefreshAccessTokenRequest
+from idpyoidc.message.oidc import RefreshAccessTokenRequest, AuthorizationResponse
+from idpyoidc.server.oauth2.token_helper import apply_audience_policies
 from idpyoidc.server.oauth2.token_helper import TokenEndpointHelper
 from idpyoidc.server.session.token import AuthorizationCode
 from idpyoidc.server.session.token import MintingNotAllowed
@@ -54,6 +55,17 @@ class RefreshTokenHelper(TokenEndpointHelper):
         scope = _grant.find_scope(token.based_on)
         if "scope" in req:
             scope = req["scope"]
+
+        _cinfo = _context.cdb.get(_session_info["client_id"])
+        apply_audience_policies(req, _context, _cinfo,  _grant.resources, _grant, self.endpoint.kwargs)
+        if "error" in req:
+            return self.error_cls(error=req["error"], error_description=req["error_description"])
+
+        # Carry the based-on token's resources (RFC 8693 audience / RFC 8707
+        # resource) into the minted tokens, like scope. The grant-level
+        # resources of an exchange grant are deliberately empty, so without
+        # this the `aud` is lost on refresh.
+        _token_args = {"resources": token.resources} if token.resources else None
         access_token = self._mint_token(
             token_class="access_token",
             grant=_grant,
@@ -61,6 +73,7 @@ class RefreshTokenHelper(TokenEndpointHelper):
             client_id=_session_info["client_id"],
             based_on=token,
             scope=scope,
+            token_args=_token_args,
             token_type=token_type,
         )
 
@@ -88,6 +101,7 @@ class RefreshTokenHelper(TokenEndpointHelper):
                 client_id=_session_info["client_id"],
                 based_on=token,
                 scope=scope,
+                token_args=_token_args,
             )
             refresh_token.usage_rules = token.usage_rules.copy()
             _resp["refresh_token"] = refresh_token.value

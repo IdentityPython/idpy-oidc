@@ -1,8 +1,5 @@
 import logging
-from typing import Callable
-from typing import Dict
-from typing import List
-from typing import Optional
+from typing import Callable, Dict, List, Optional
 from uuid import uuid1
 
 from idpyoidc.impexp import ImpExp
@@ -17,8 +14,7 @@ from ...message.oauth2 import TokenExchangeRequest
 from ...util import qualified_name
 from . import MintingNotAllowed
 from .claims import claims_match
-from .token import Item
-from .token import SessionToken
+from .token import Item, SessionToken
 
 logger = logging.getLogger(__name__)
 
@@ -243,8 +239,12 @@ class Grant(Item):
             )
 
         if _claims_restriction and context.session_manager.node_type[0] == "user":
-            user_id, client_id, _ = context.session_manager.decrypt_branch_id(session_id)
-            user_info = context.claims_interface.get_user_claims(user_id, _claims_restriction, client_id=client_id)
+            user_id, client_id, _ = context.session_manager.decrypt_branch_id(
+                session_id
+            )
+            user_info = context.claims_interface.get_user_claims(
+                user_id, _claims_restriction, client_id=client_id
+            )
             payload.update(user_info)
 
         # Should I add the acr value
@@ -303,9 +303,13 @@ class Grant(Item):
         _class = self.token_map.get(token_class)
         if token_class == "id_token":
             class_args = {
-                k: v for k, v in kwargs.items() if k not in ["code", "access_token", "as_if"]
+                k: v
+                for k, v in kwargs.items()
+                if k not in ["code", "access_token", "as_if"]
             }
-            handler_args = {k: v for k, v in kwargs.items() if k in ["code", "access_token"]}
+            handler_args = {
+                k: v for k, v in kwargs.items() if k in ["code", "access_token"]
+            }
         else:
             class_args = kwargs
             handler_args = {}
@@ -350,7 +354,9 @@ class Grant(Item):
                 **class_args,
             )
             if token_handler is None:
-                token_handler = context.session_manager.token_handler.handler[token_class]
+                token_handler = context.session_manager.token_handler.handler[
+                    token_class
+                ]
 
             if token_class in context.claims_interface.claims_release_points:
                 claims_release_point = token_class
@@ -398,7 +404,10 @@ class Grant(Item):
         return None
 
     def revoke_token(
-        self, value: Optional[str] = "", based_on: Optional[str] = "", recursive: bool = True
+        self,
+        value: Optional[str] = "",
+        based_on: Optional[str] = "",
+        recursive: bool = True,
     ):
         remain = []
         for t in self.issued_token:
@@ -460,7 +469,9 @@ DEFAULT_USAGE = {
         "expires_in": 300,
     },
     "access_token": {"supports_minting": [], "expires_in": 3600},
-    "refresh_token": {"supports_minting": ["access_token", "refresh_token", "id_token"]},
+    "refresh_token": {
+        "supports_minting": ["access_token", "refresh_token", "id_token"]
+    },
 }
 
 
@@ -489,7 +500,12 @@ def get_usage_rules(token_type, context, grant, client_id):
 
 class ExchangeGrant(Grant):
     parameter = Grant.parameter.copy()
-    parameter.update({"exchange_request": TokenExchangeRequest, "original_session_id": ""})
+    # "original_branch_id" must match the attribute name set in __init__ —
+    # dump() skips parameters with no matching attribute, so a mismatch means
+    # the original-session link is silently never serialised.
+    parameter.update(
+        {"exchange_request": TokenExchangeRequest, "original_branch_id": ""}
+    )
     type = "exchange_grant"
 
     def __init__(
@@ -531,9 +547,19 @@ class ExchangeGrant(Grant):
         )
 
         self.users = users or []
-        self.usage_rules = {
-            "access_token": {"supports_minting": ["access_token"], "expires_in": 60}
-        }
+        # Only fall back to a default when the caller supplied no usage_rules
+        # (the constructor arg is threaded from create_exchange_grant). An
+        # ExchangeGrant may only mint access tokens; their lifetime defaults to
+        # DEFAULT_USAGE["access_token"] rather than a hardcoded 60 s. The
+        # TE-issued AT lifetime is additionally bounded by the input subject
+        # token's residual lifetime in the token-exchange helper.
+        if not self.usage_rules:
+            self.usage_rules = {
+                "access_token": {
+                    "supports_minting": ["access_token"],
+                    "expires_in": DEFAULT_USAGE["access_token"]["expires_in"],
+                }
+            }
         self.exchange_request = exchange_request
         self.original_branch_id = original_branch_id
 
@@ -573,8 +599,10 @@ class ExchangeGrant(Grant):
 
         if scope is None:
             scope = self.scope
+        payload["scope"] = scope
 
-        payload = {"scope": scope, "aud": self.resources, "jti": uuid1().hex}
+        # Keep the `aud` assembled above from item.resources (falling back
+        # to self.resources).
 
         if extra_payload:
             payload.update(extra_payload)
@@ -598,8 +626,12 @@ class ExchangeGrant(Grant):
                 secondary_identifier=secondary_identifier,
             )
 
-        user_id, client_id, _ = endpoint_context.session_manager.decrypt_session_id(session_id)
-        user_info = endpoint_context.claims_interface.get_user_claims(user_id, _claims_restriction, client_id)
+        user_id, client_id, _ = endpoint_context.session_manager.decrypt_session_id(
+            session_id
+        )
+        user_info = endpoint_context.claims_interface.get_user_claims(
+            user_id, _claims_restriction, client_id
+        )
         payload.update(user_info)
 
         # Should I add the acr value

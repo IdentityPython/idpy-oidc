@@ -944,6 +944,23 @@ class TestEndpoint(object):
     #     res = self.endpoint.setup_auth(request, redirect_uri, cinfo, None)
     #     assert set(res.keys()) == {"session_id", "identity", "user"}
 
+    def test_mint_token_lifetime_uses_issue_time(self, monkeypatch):
+        # The clock advances between reads. The code must still get exactly
+        # the configured lifetime.
+        session_id = self._create_session(AUTH_REQ)
+        grant = self.session_manager[session_id]
+        grant.usage_rules.setdefault("authorization_code", {})["expires_in"] = 300
+        ticks = iter(range(1000, 2000))
+
+        def clock():
+            return next(ticks)
+
+        for module in ("idpyoidc.server.session.token", "idpyoidc.server.oauth2.authorization"):
+            monkeypatch.setattr(f"{module}.utc_time_sans_frac", clock)
+        token = self.endpoint.mint_token("authorization_code", grant, session_id)
+        assert token.expires_at - token.issued_at == 300
+
+
 def test_inputs():
     elems = inputs(dict(foo="bar", home="stead"))
     test_elems = (

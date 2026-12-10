@@ -275,11 +275,10 @@ class Endpoint(Node):
         authn_info = verify_client(request=request, http_info=http_info, **kwargs)
 
         LOGGER.debug("authn_info: %s", authn_info)
-        if authn_info == {}:
-            if self.client_authn_method and len(self.client_authn_method):
-                LOGGER.debug("client_authn_method: %s", self.client_authn_method)
-                raise UnAuthorizedClient("Authorization failed")
-        elif "client_id" not in authn_info and authn_info.get("method") != "none":
+        if authn_info == {} and self.client_authn_method and len(self.client_authn_method):
+            LOGGER.debug("client_authn_method: %s", self.client_authn_method)
+            raise UnAuthorizedClient("Authorization failed")
+        if "client_id" not in authn_info and authn_info.get("method") != "none":
             raise UnAuthorizedClient("Authorization failed")
         return authn_info
 
@@ -408,7 +407,10 @@ class Endpoint(Node):
             content_type = kwargs.get("content_type")
             if content_type is None:
                 if self.response_placement == "body":
-                    if self.response_format == "json":
+                    if error or self.response_format == "json":
+                        # An error response is always plain JSON, never
+                        # JWT-packed, regardless of the endpoint's normal
+                        # response format.
                         content_type = "application/json; charset=utf-8"
                         if isinstance(_response, Message):
                             resp = _response.to_json()
@@ -439,7 +441,7 @@ class Endpoint(Node):
                         resp = _response.request(kwargs["return_uri"])
                 else:
                     raise ValueError(
-                        "Don't know where that is: '{}".format(self.response_placement)
+                        f"Unknown response placement value: {self.response_placement}"
                     )
 
         if content_type:

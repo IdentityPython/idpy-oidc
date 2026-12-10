@@ -324,6 +324,30 @@ class TestEndpoint(object):
         res = self.endpoint.do_response(request=_req, **args)
         assert res
 
+    def test_do_response_error_is_json_string(self):
+        """
+        userinfo's response_format is "jose" (success responses are
+        JWT-packed), but an error must still come back as a plain JSON
+        string, never as an unserialized response object.
+        """
+        session_id = self._create_session(AUTH_REQ)
+        grant = self.session_manager[session_id]
+        access_token = self._mint_token("access_token", grant, session_id)
+        access_token.revoke()
+
+        http_info = {"headers": {"authorization": "Bearer {}".format(access_token.value)}}
+        _req = self.endpoint.parse_request({}, http_info=http_info)
+        args = self.endpoint.process_request(_req)
+        assert "error" in args
+
+        res = self.endpoint.do_response(request=_req, **args)
+        assert isinstance(res["response"], str)
+        assert json.loads(res["response"]) == {
+            "error": "invalid_token",
+            "error_description": "Invalid Token",
+        }
+        assert dict(res["http_headers"])["Content-type"] == "application/json; charset=utf-8"
+
     def test_do_signed_response(self):
         self.endpoint.upstream_get("context").cdb["client_1"][
             "userinfo_signed_response_alg"

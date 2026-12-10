@@ -104,3 +104,33 @@ def test_is_active_expired():
     token = AccessToken(usage_rules={"max_usage": 2})
     token.expires_at = utc_time_sans_frac() - 60
     assert token.is_active() is False
+
+
+def test_expiry_uses_one_clock_read(monkeypatch):
+    # The clock advances between reads. The token must still get exactly the
+    # requested lifetime, which means issued_at and expires_at come from the
+    # same clock reading.
+    ticks = iter([1000, 1001])
+    monkeypatch.setattr(
+        "idpyoidc.server.session.token.utc_time_sans_frac", lambda: next(ticks)
+    )
+    token = AccessToken(expires_in=100)
+    assert token.issued_at == 1000
+    assert token.expires_at == 1100
+    assert token.expires_at - token.issued_at == 100
+
+
+def test_set_expires_at_anchors_to_issued_at(monkeypatch):
+    # set_expires_at() is called after construction (e.g. to apply a
+    # per-client expires_in override). It must derive expires_at from the
+    # token's own issued_at, not from a fresh clock read, or the lifetime
+    # can still drift by a second across that later call.
+    ticks = iter([1000, 1001])
+    monkeypatch.setattr(
+        "idpyoidc.server.session.token.utc_time_sans_frac", lambda: next(ticks)
+    )
+    token = AccessToken()
+    token.set_expires_at(100)
+    assert token.issued_at == 1000
+    assert token.expires_at == 1100
+    assert token.expires_at - token.issued_at == 100
